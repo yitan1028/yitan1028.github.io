@@ -88,10 +88,10 @@ canvas{border:1px solid var(--border);border-radius:6px;display:block;margin:0 a
     <a href="#s12"><span class="n">§12</span> 实验：Fourier vs Finite Difference</a>
     <a href="#s13"><span class="n">§13</span> Layered Fourier Solver 结果</a>
     <div class="toc-part">第二部分 · Frequency-Domain Linear System</div>
-    <a href="#s14"><span class="n">§14</span> 目标：从 Time Stepping 到 Linear Solve</a>
-    <a href="#s15"><span class="n">§15</span> Fourier 只保留必要概念</a>
-    <a href="#s16"><span class="n">§16</span> 整个 Wavefield 的维度关系</a>
-    <a href="#s17"><span class="n">§17</span> Time Derivative 变成 -ω²</a>
+    <a href="#s14"><span class="n">§14</span> 目标：Frequency-Domain Solver 要求什么</a>
+    <a href="#s15"><span class="n">§15</span> 已知的 Fourier 对应关系</a>
+    <a href="#s16"><span class="n">§16</span> 从 Fourier 关系得到求导规则</a>
+    <a href="#s17"><span class="n">§17</span> Wavefield 的维度与 Unknown Vector</a>
     <a href="#s18"><span class="n">§18</span> Spatial Finite Difference 变成矩阵</a>
     <a href="#s19"><span class="n">§19</span> Velocity 与 Source 进入 Vector Equation</a>
     <a href="#s20"><span class="n">§20</span> 构造 A_j u_j = b_j</a>
@@ -283,47 +283,47 @@ canvas{border:1px solid var(--border);border-radius:6px;display:block;margin:0 a
 <div class="part-divider"><div class="pd-line"><span class="pd-tag">第二部分 · Frequency-Domain Linear System</span></div><div class="pd-title">从 Time Stepping 到 One Linear Solve per Frequency</div><div class="pd-sub">目标不是重新做一遍完整 Fourier 推导，而是让 quantum engineering team 清楚：原来的 wave equation 经过哪几步，最终为什么会变成 $A_j\mathbf u_j=\mathbf b_j$，以及这个 system 里每个 component 的来源、维度和用途。</div></div>
 
 <div class="sec" id="s14"><div class="sec-n">§14</div><h2>目标：把 Time-Domain Forward Model 改写成 Linear System</h2>
-<p>前面的 time-domain finite-difference solver 通过 previous/current/next time levels 不断推进 wavefield。frequency-domain solver 的目标不同：我们不再从 $t_0$ 一步走到 $t_1,t_2,\ldots$，而是选定一个 temporal frequency，直接求这个 frequency 在整个 spatial grid 上的 wavefield。</p>
-<div class="flow"><div class="b">time-domain wave equation<br>$u(x,t)$</div><div class="a">→</div><div class="b">transform time only<br>$t\rightarrow\omega$</div><div class="a">→</div><div class="b">fix one $\omega_j$</div><div class="a">→</div><div class="b">spatial finite difference</div><div class="a">→</div><div class="b">$A_j\mathbf u_j=\mathbf b_j$</div></div>
-<p>这里最重要的变化是：<strong>temporal Fourier transform 消掉的是 time stepping，不是 spatial finite difference。</strong>空间仍然保留在 physical grid 上，空间二阶导数仍然用 finite difference 离散；只是所有空间点的离散 equations 最后被收集成一个 matrix system。</p>
-<div class="note"><strong>实际 forward solve 的方向：</strong>我们通常不会先算出完整 $U(x,t)$ 再做 FFT。真正的 frequency-domain solver 是直接从 transformed equation 出发，对每个 $\omega_j$ 构造并求解一个 spatial linear system。所有 frequency 的解拼起来后，才得到完整 $\hat U(x,\omega)$。</div>
+<p>前面的 time-domain finite-difference solver 通过 previous/current/next time levels 不断推进 wavefield。frequency-domain solver 的目标不同：假设 velocity model $v(x)$、source 和 boundary condition 已知，选定一个 temporal frequency $\omega_j$ 后，<strong>我们真正要求的未知量，是这个 frequency 在所有 spatial grid points 上的 wavefield</strong>，也就是 $\hat u(x_1,\omega_j),\ldots,\hat u(x_{N_x},\omega_j)$。后面要做的所有转换，最终都是为了直接解出这一整列未知数。</p>
+<div class="flow"><div class="b">known model and source<br/>$v(x),\ s(x,t)$</div><div class="a">→</div><div class="b">choose one frequency<br/>$\omega_j$</div><div class="a">→</div><div class="b">unknown spatial wavefield<br/>$\mathbf u_j$</div><div class="a">→</div><div class="b">transform wave equation</div><div class="a">→</div><div class="b">$A_j\mathbf u_j=\mathbf b_j$</div></div>
+<p>这里最重要的变化是：<strong>temporal Fourier transform 消掉的是 time derivative 与 time stepping，不是 spatial finite difference。</strong>空间仍然保留在 physical grid 上，空间二阶导数仍然用 finite difference 离散；只是所有空间点的离散 equations 最后被收集成一个 matrix system。</p>
+<div class="note"><strong>先避免一个关键误解：</strong>frequency-domain solver 并不是先知道完整的 $u(x,t)$，再把它代入 Fourier integral 算出 $\hat u(x,\omega)$。在真正的 forward problem 里，$u(x,t)$ 和 $\hat u(x,\omega)$ 都是未知 wavefield。我们把 Fourier transform 当作一个<strong>已知的数学关系</strong>，从这个关系得到 time-derivative rule，再用这个 rule 直接改写 wave equation。</div>
 </div>
-
-<div class="sec" id="s15"><div class="sec-n">§15</div><h2>Fourier Transform：只保留建立 Solver 必需的概念</h2>
-<p>先固定一个 spatial position $x$，看这个位置的一条 time trace $u(x,t)$。Temporal Fourier transform 用一组 pure temporal oscillation basis $e^{i\omega t}$ 来表示这条 signal。$\hat u(x,\omega)$ 是 frequency $\omega$ 的 coefficient，它保存该 frequency 在位置 $x$ 上的 magnitude 与 phase。</p>
+<div class="sec" id="s15"><div class="sec-n">§15</div><h2>已知关系：Space–Time 与 Space–Frequency 的 Fourier 对应</h2>
+<p>先固定一个 spatial position $x$，看这个位置的一条 time trace $u(x,t)$。我们已知，time-domain / space-time 表示 $u(x,t)$ 与 space-frequency 表示 $\hat u(x,\omega)$ 之间满足下面的 Fourier relation：</p>
 <div class="eq">$$\boxed{\hat u(x,\omega)=\int_{-\infty}^{\infty}u(x,t)e^{-i\omega t}\,dt}$$</div>
-<p>反向关系是把所有 frequency basis 按 coefficient 加回去：</p>
+<p>反向关系是把所有 temporal frequency components 按 coefficient 加回去：</p>
 <div class="eq">$$\boxed{u(x,t)=\frac{1}{2\pi}\int_{-\infty}^{\infty}\hat u(x,\omega)e^{i\omega t}\,d\omega}$$</div>
-<p>因此 Fourier transform 在这里的工程意义只有一句话：同一个 time signal 原来用 time samples 表示，现在改用 frequency coefficients 表示。角频率 $\omega$ 是一个 scalar，和普通频率 $f$ 的关系是 $\omega=2\pi f$。</p>
-<div class="hint"><strong>Basis 的概念到这里就够了。</strong>后面的 solver 不需要继续展开每个 basis 怎样积分；真正需要的是 transform 对 time derivative 的作用，以及 transformed wavefield 的维度。</div>
+<p>这两个积分公式表达的是<strong>同一个 wavefield 的两种表示之间存在怎样的关系</strong>：原来用 time variable $t$ 描述，现在改用 frequency variable $\omega$ 描述。角频率 $\omega$ 是一个 scalar，和普通频率 $f$ 的关系是 $\omega=2\pi f$。</p>
+<div class="note"><strong>这里不是要计算这个积分。</strong>在 forward solver 中，我们并没有一个已经求好的完整 $u(x,t)$ 可以拿来做 Fourier transform。真正要使用的是：既然 $u(x,t)$ 和 $\hat u(x,\omega)$ 满足上面的已知关系，那么 time derivative 在 frequency representation 中一定有对应的变化规则。下一节就从这个关系得到 derivative rule，并用它直接转换 wave equation。</div>
+<div class="flow"><div class="b">known Fourier relation</div><div class="a">→</div><div class="b">derive time-derivative rule</div><div class="a">→</div><div class="b">replace time derivatives<br/>in wave equation</div><div class="a">→</div><div class="b">frequency-domain equation</div></div>
 </div>
-
-<div class="sec" id="s16"><div class="sec-n">§16</div><h2>整个 Wavefield 的维度：$x\!\times\!t$ 变成 $x\!\times\!\omega$</h2>
-<p>设空间有 $N_x$ 个 grid points，时间上有 $N_t$ 个 samples。把 row 定义为空间、column 定义为时间，则完整 time-domain wavefield 是</p>
-<div class="eq">$$\boxed{U\in\mathbb R^{N_x\times N_t}},\qquad U_{i,n}=u(x_i,t_n).$$</div>
-<p>Temporal Fourier transform 沿 time axis 作用，因此空间维度 $x$ 保留，时间维度 $t$ 被 frequency 维度 $\omega$ 替换：</p>
-<div class="eq">$$\boxed{U_{N_x\times N_t}\ \xrightarrow{\ \mathcal F_t\ }\ \hat U_{N_x\times N_\omega}}$$</div>
-<p>对 full DFT，通常 $N_\omega=N_t$；对于 real-valued signals，程序也常只保存 nonnegative frequencies。无论具体存多少 bins，row 始终对应 spatial position，column 现在对应 frequency。</p>
-<p>现在选定第 $j$ 个 frequency $\omega_j$。$\omega_j$ 是一个 scalar，不是 vector。这个 frequency 在所有空间点上的未知 wavefield 定义为</p>
-<div class="eq">$$\boxed{\mathbf u_j=\begin{bmatrix}\hat u(x_1,\omega_j)\\\hat u(x_2,\omega_j)\\\vdots\\\hat u(x_{N_x},\omega_j)\end{bmatrix}\in\mathbb C^{N_x\times1}.}$$</div>
-<p>$\mathbf u_j$ 可以看成最终 $\hat U$ 的第 $j$ 列，但在 forward solve 开始时这列还不知道。我们接下来构造 linear system，就是为了把这一个 $N_x\times1$ vector 解出来。</p>
-</div>
-
-<div class="sec" id="s17"><div class="sec-n">§17</div><h2>为什么 Time Second Derivative 变成 $-\omega^2$</h2>
-<p>从 1D wave equation 开始：</p>
-<div class="eq">$$\frac{\partial^2u(x,t)}{\partial t^2}=v(x)^2\frac{\partial^2u(x,t)}{\partial x^2}+s(x,t).$$</div>
-<p>这里 $v(x)$ 是 physical wave velocity，$s(x,t)$ 是 source。Fourier transform 的 derivative rule 是</p>
-<div class="eq">$$\frac{\partial u}{\partial t}\ \xrightarrow{\ \mathcal F_t\ }\ i\omega\hat u,$$</div>
-<p>因此二阶 time derivative 只需要再乘一次 $i\omega$：</p>
+<div class="sec" id="s16"><div class="sec-n">§16</div><h2>从已知 Fourier 关系得到 Time-Derivative Rule</h2>
+<p>现在使用上一节的已知关系。由 inverse Fourier representation</p>
+<div class="eq">$$u(x,t)=\frac{1}{2\pi}\int_{-\infty}^{\infty}\hat u(x,\omega)e^{i\omega t}\,d\omega,$$</div>
+<p>对 time $t$ 求一次导数时，$\hat u(x,\omega)$ 不依赖 $t$，真正被求导的是 $e^{i\omega t}$。因为 $\frac{d}{dt}e^{i\omega t}=i\omega e^{i\omega t}$，所以</p>
+<div class="eq">$$\frac{\partial u}{\partial t}=\frac{1}{2\pi}\int_{-\infty}^{\infty}i\omega\hat u(x,\omega)e^{i\omega t}\,d\omega.$$</div>
+<p>因此，time derivative 在 frequency representation 中对应于乘上 $i\omega$：</p>
+<div class="eq">$$\boxed{\frac{\partial u}{\partial t}\ \xrightarrow{\ \mathcal F_t\ }\ i\omega\hat u.}$$</div>
+<p>再求一次 time derivative，就再乘一次 $i\omega$：</p>
 <div class="eq">$$\boxed{\frac{\partial^2u}{\partial t^2}\ \xrightarrow{\ \mathcal F_t\ }\ (i\omega)^2\hat u=-\omega^2\hat u.}$$</div>
-<p>固定当前 frequency $\omega_j$ 后，原来的 time-derivative term 就变成 $-\omega_j^2\hat u(x,\omega_j)$。这里 $\omega_j^2$ 仍然只是一个 scalar，它就是同一个 frequency $\omega_j$ 的平方；这个平方来自原方程中的 second derivative。</p>
-<p>Source 也沿 time axis transform：</p>
-<div class="eq">$$s(x,t)\ \xrightarrow{\ \mathcal F_t\ }\ \hat s(x,\omega).$$</div>
-<p>因此 fixed frequency $\omega_j$ 下的 continuous frequency-domain equation 是</p>
+<p>这就是后面真正用于 solver 的关键。它不是另一个凭空给出的公式，而是由上一节的 Fourier relation 得到的 consequence。现在从 1D wave equation 开始：</p>
+<div class="eq">$$\frac{\partial^2u(x,t)}{\partial t^2}=v(x)^2\frac{\partial^2u(x,t)}{\partial x^2}+s(x,t).$$</div>
+<p>我们只对 time axis 做 Fourier transform。因此 time second derivative 用刚刚得到的 rule 变成 $-\omega^2\hat u$；spatial variable $x$ 被保留，所以 spatial second derivative 仍然是 $\partial^2\hat u/\partial x^2$；source 则变成 $\hat s(x,\omega)$：</p>
+<div class="eq">$$\frac{\partial^2u}{\partial t^2}\rightarrow-\omega^2\hat u,\qquad \frac{\partial^2u}{\partial x^2}\rightarrow\frac{\partial^2\hat u}{\partial x^2},\qquad s(x,t)\rightarrow\hat s(x,\omega).$$</div>
+<p>所以 fixed frequency $\omega_j$ 下，wave equation 直接变成</p>
 <div class="eq">$$\boxed{-\omega_j^2\hat u(x,\omega_j)=v(x)^2\frac{\partial^2\hat u(x,\omega_j)}{\partial x^2}+\hat s(x,\omega_j).}$$</div>
-<p>到这里，time variable 已经不再出现。下一步只剩一个任务：把仍然连续的 spatial derivative 变成 finite-difference matrix。</p>
+<div class="note"><strong>这一步就是 temporal Fourier transform 在整个 solver 里的实际作用：</strong>不是先求 $u(x,t)$ 再算积分，而是利用 Fourier relation 推出的 derivative rule，把含 time derivative 的 wave equation 直接改写成不再含 time variable 的 frequency-domain equation。</div>
 </div>
-
+<div class="sec" id="s17"><div class="sec-n">§17</div><h2>整个 Wavefield 的维度：$x\!\times\!t$ 变成 $x\!\times\!\omega$</h2>
+<p>上一步已经把 governing equation 从 time domain 改写成 frequency domain。现在再看未知 wavefield 的整体形状。设空间有 $N_x$ 个 grid points，时间上有 $N_t$ 个 samples。把 row 定义为空间、column 定义为时间，则完整 time-domain wavefield 是</p>
+<div class="eq">$$\boxed{U\in\mathbb R^{N_x\times N_t}},\qquad U_{i,n}=u(x_i,t_n).$$</div>
+<p>Temporal Fourier representation 保留 spatial dimension $x$，并把 time dimension $t$ 换成 frequency dimension $\omega$：</p>
+<div class="eq">$$\boxed{U_{N_x\times N_t}\ \xleftrightarrow{\ \mathcal F_t\ }\ \hat U_{N_x\times N_\omega}}$$</div>
+<p>对 full DFT，通常 $N_\omega=N_t$；对于 real-valued signals，程序也常只保存 nonnegative frequencies。无论具体存多少 bins，row 始终对应 spatial position，column 现在对应 frequency。</p>
+<p>现在选定第 $j$ 个 frequency $\omega_j$。$\omega_j$ 是一个 scalar，不是 vector。我们在 §14 已经说明，真正要求的未知量是这个 frequency 在所有空间位置上的 wavefield。现在把它正式定义为</p>
+<div class="eq">$$\boxed{\mathbf u_j=\begin{bmatrix}\hat u(x_1,\omega_j)\\\hat u(x_2,\omega_j)\\\vdots\\\hat u(x_{N_x},\omega_j)\end{bmatrix}\in\mathbb C^{N_x\times1}.}$$</div>
+<p>$\mathbf u_j$ 可以看成最终 $\hat U$ 的第 $j$ 列，但在 forward solve 开始时这列还不知道。后面的 spatial finite difference 和 matrix assembly，就是为了构造足够的 equations，把这个 $N_x\times1$ unknown vector 直接解出来。</p>
+</div>
 <div class="sec" id="s18"><div class="sec-n">§18</div><h2>Spatial Finite Difference：从一个 Grid Equation 变成矩阵 $D_{xx}$</h2>
 <p>先定义空间网格 $x_1,\ldots,x_{N_x}$，相邻 grid spacing 为 $\Delta x$。为了写得简洁，在当前 frequency $\omega_j$ 下定义 $u_i=\hat u(x_i,\omega_j)$。第 $i$ 个内部 grid point 的 spatial second derivative 用 finite difference 近似为</p>
 <div class="eq">$$\frac{\partial^2\hat u}{\partial x^2}\bigg|_{x_i}\approx\frac{u_{i-1}-2u_i+u_{i+1}}{\Delta x^2}.$$</div>
