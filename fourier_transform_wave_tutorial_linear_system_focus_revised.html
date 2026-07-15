@@ -546,6 +546,176 @@ canvas{border:1px solid var(--border);border-radius:6px;display:block;margin:0 a
 <p>$A_j$ 由 frequency、velocity model、finite-difference spatial coupling 和 boundary treatment 构成；$\mathbf b_j$ 是当前 frequency 的 known source；$\mathbf u_j$ 是需要求出的 full spatial wavefield。对所有 frequencies 重复以后，得到 $\hat U(x,\omega)$，需要 time-domain output 时再做 inverse transform。</p>
 <div class="ok"><strong>最终目标：</strong>前面的 classical modeling 负责把 physics 变成 $A_j$ 和 $\mathbf b_j$；后面的 quantum / classical linear solver 负责求 $\mathbf u_j$。这就是 frequency-domain wave simulation 与 linear-system algorithm 之间的连接点。</div>
 </div>
+
+<section id="pml-and-testing">
+<style>
+#pml-and-testing .table-scroll{overflow-x:auto;margin:20px 0}#pml-and-testing .table-scroll .compare-table{min-width:720px;margin:0}
+#pml-and-testing .boundary-sketch{max-width:780px;margin:22px auto;padding:14px;background:var(--card);border:1px solid var(--border);border-radius:8px;text-align:center}
+#pml-and-testing .boundary-row{display:grid;grid-template-columns:1fr 2.4fr 1fr;gap:8px;margin:8px 0}
+#pml-and-testing .pml-cell,#pml-and-testing .physical-cell{padding:13px 8px;border-radius:5px;font-family:'Courier New',monospace;font-size:.86em}
+#pml-and-testing .pml-cell{background:var(--purple-soft);border:1px solid #c4b5fd}.physical-cell{background:var(--accent-soft);border:1px solid #93c5fd}
+@media(max-width:620px){#pml-and-testing .boundary-row{grid-template-columns:1fr 1.7fr 1fr}#pml-and-testing .pml-cell,#pml-and-testing .physical-cell{padding:9px 4px;font-size:.72em}}
+</style>
+
+<div class="part-divider"><div class="pd-line"><span class="pd-tag">Part III — PML and Testing</span></div><div class="pd-title">Open Boundaries, Validation, and an Independent Benchmark</div><div class="pd-sub">从 absorbing boundary 的原始问题，到 coordinate-stretched PML，再到 matched internal test 与 actual forward.py independent benchmark。</div></div>
+
+<div class="sec" id="s27"><div class="sec-n">§27 · 3.1</div><h2>Why an absorbing boundary is required</h2>
+<p>原始 velocity model 是 $70\times70$，但真实的波传播空间不会在第 70 个 grid point 突然结束。若直接截断计算区域，向外传播的波会在 numerical boundary 反射，重新进入 physical domain，污染 physical wavefield 与 receiver traces。absorbing boundary 的目标就是用一个有限的外部计算层近似开放空间。</p>
+<div class="boundary-sketch" role="img" aria-label="PML surrounding the physical 70 by 70 domain">
+  <div class="boundary-row"><div class="pml-cell">corner PML</div><div class="pml-cell">top PML</div><div class="pml-cell">corner PML</div></div>
+  <div class="boundary-row"><div class="pml-cell">left PML</div><div class="physical-cell"><strong>physical domain</strong><br>original $70\times70$ velocity map</div><div class="pml-cell">right PML</div></div>
+  <div class="boundary-row"><div class="pml-cell">corner PML</div><div class="pml-cell">bottom PML</div><div class="pml-cell">corner PML</div></div>
+</div>
+<p>absorbing layer 只位于原始 physical domain 外部。内部 linear system 会包含这些 layer 中的 unknowns，因为波必须先传播进去再衰减；最终输出则 crop 回中央 $70\times70$，receiver 也只放在 physical region。PML 内部的 wavefield 不是研究对象，它只是实现 open boundary 的计算工具。</p>
+</div>
+
+<div class="sec" id="s28"><div class="sec-n">§28 · 3.2</div><h2>First attempt: forward-discrete scalar sponge</h2>
+<p>第一种方法沿用旧 <code>forward.py</code> 的整体思路：在 physical grid 外添加 padding，padding velocity 由边缘值复制；physical domain 内 damping 为 0，向外则按 polynomial profile 逐渐增大。它从原始 time recurrence 推导出 frequency-domain complex coefficients，因此能保持 forward-discrete source 与更新约定，但从边界物理上看仍是 <strong>scalar absorbing sponge</strong>，不是严格的 matched PML。</p>
+<p>它确实解决了一个重要问题：进入 padding 的波会持续衰减，到达 outer boundary 时幅度已经很小。但 <strong>attenuation 不等于 matching</strong>。一条漂亮的 padding decay curve只能说明波进入 padding 后变小，不能证明波在 physical/sponge interface 没有先发生反射。</p>
+
+<figure class="figure compact"><img src="assets/pml_testing/scalar_sponge_damping_profile.png" alt="Scalar sponge damping profile surrounding the physical domain"><figcaption><strong>Figure 28.1 — Forward-discrete scalar sponge profile.</strong> 中央黑色区域是 damping=0 的 physical domain；外部 30-cell padding 的 scalar damping 向 outer edge 增大。该图显示 damping 的空间布置，不等同于 interface-reflection validation。</figcaption></figure>
+
+<h3>迭代与实验发现</h3>
+<p><strong>1.</strong> 从 20 cells/side 开始。<strong>2.</strong> 搜索 damping power、strength 与 corner rule。<strong>3.</strong> 将厚度增加到 30 cells/side。<strong>4.</strong> 与更厚的同方法 reference 比较 physical-domain error，并另外检查 receivers 与 outer-edge amplitude。</p>
+
+<h4>Initial 20-cell scalar sponge</h4>
+<div class="table-scroll"><table class="compare-table">
+<tr><th>Frequency</th><th>Physical/interior error</th><th>Receiver error</th><th>Outer-edge ratio</th></tr>
+<tr><td>5 Hz</td><td>≈72.95%</td><td>Not retained in the current final artifact</td><td>Not retained</td></tr>
+<tr><td>10 Hz</td><td>≈40.16%</td><td>Not retained in the current final artifact</td><td>Not retained</td></tr>
+<tr><td>15 Hz</td><td>≈22.27%</td><td>Not retained in the current final artifact</td><td>Not retained</td></tr>
+<tr><td>20 Hz</td><td>≈12.32%</td><td>Not retained in the current final artifact</td><td>Not retained</td></tr>
+</table></div>
+<div class="note"><strong>Provenance note.</strong> 上表保留早期 PML20 summary 中记录的近似 interior percentages。当前 coordinate-PML 最终报告已经覆盖早期详细 artifact，未保留该轮逐频 receiver 与 outer-edge 数字；这里不补造缺失值。</div>
+
+<h4>Optimized 30-cell scalar sponge</h4>
+<div class="table-scroll"><table class="compare-table">
+<tr><th>Frequency</th><th>Interior-5 error<br>(converged sponge reference)</th><th>Receiver error<br>(same RHS vs coordinate reference)</th><th>Outer-edge ratio</th></tr>
+<tr><td>5 Hz</td><td>36.7636%</td><td>41.9533%</td><td>$4.3233\times10^{-3}$</td></tr>
+<tr><td>10 Hz</td><td>13.8509%</td><td>6.6446%</td><td>$1.9931\times10^{-3}$</td></tr>
+<tr><td>15 Hz</td><td>3.8629%</td><td>16.2926%</td><td>$1.1300\times10^{-3}$</td></tr>
+<tr><td>20 Hz</td><td>0.9880%</td><td>38.6313%</td><td>$8.2822\times10^{-4}$</td></tr>
+</table></div>
+<div class="warn"><strong>Reference caveat.</strong> Interior column is the historical same-formulation comparison against the converged sponge reference. The current final report recomputed the receiver column against the second-order coordinate-PML reference with the same RHS, so those receiver values also contain fourth-order/second-order spatial and temporal-discretization differences. They must not be interpreted as pure sponge-reflection error.</div>
+<p>增加厚度并重新调整 damping 明显改善了结果，尤其是 15–20 Hz；5–10 Hz 仍不足。更关键的是，outer-edge amplitude 已经只有 $10^{-3}$ 量级，physical-domain error 却仍然明显。这说明限制不只是“阻尼不够强”：scalar sponge 能吸收，但在有限厚度与低频下缺少低反射进入吸收层所需的 interface matching。</p>
+</div>
+
+<div class="sec" id="s29"><div class="sec-n">§29 · 3.3</div><h2>Coordinate-stretched frequency-domain PML</h2>
+<p>scalar sponge 的逻辑主要是“波进入有损区域后降低幅度”；coordinate-stretched PML 的目标则是让波先以很小的 interface reflection 进入，再在 PML 内衰减。对当前 angular frequency $\omega$，定义 $\sigma_x$ 为左右 PML 的 directional damping profile，$\sigma_z$ 为上下 PML 的 directional damping profile；对应的 complex stretching factors 是 $s_x$ 与 $s_z$：</p>
+<div class="eq">$$s_x=1+i\frac{\sigma_x}{\omega},\qquad s_z=1+i\frac{\sigma_z}{\omega}.$$</div>
+<p>physical domain 内 $\sigma_x=\sigma_z=0$，所以 $s_x=s_z=1$，原始 physical-domain equation 不变。左右 PML 主要由 $\sigma_x$ 控制，上下 PML 主要由 $\sigma_z$ 控制；corner 中两个方向同时生效。complex coefficient 同时编码 phase propagation 与 spatial attenuation。</p>
+
+<div class="result-grid">
+<figure class="figure compact"><img src="assets/pml_testing/coordinate_pml_sigma_x.png" alt="Directional sigma x profile for left and right PML"><figcaption><strong>Figure 29.1 — $\sigma_x$ profile.</strong> $x$-direction damping 只出现在 left/right padding，physical domain 内严格为 0。</figcaption></figure>
+<figure class="figure compact"><img src="assets/pml_testing/coordinate_pml_sigma_z.png" alt="Directional sigma z profile for top and bottom PML"><figcaption><strong>Figure 29.2 — $\sigma_z$ profile.</strong> $z$-direction damping 只出现在 top/bottom padding；corners 同时具有 $\sigma_x$ 与 $\sigma_z$。</figcaption></figure>
+</div>
+
+<h3>矩阵如何改变</h3>
+<p>无 PML 时，每个 frequency 的 structured system 可写为</p>
+<div class="eq">$$A_j=K-\omega_j^2M.$$</div>
+<p>把普通 spatial coupling 分成两个方向：</p>
+<div class="eq">$$K=G_x^{\mathsf T}G_x+G_z^{\mathsf T}G_z.$$</div>
+<p>$G_x$ 计算相邻 grid points 的 $x$-direction difference，$G_z$ 计算 $z$-direction difference。令 $W_{x,j}$、$W_{z,j}$ 分别保存当前 frequency 下两个方向的 complex face coefficients，$M_{\mathrm{PML},j}$ 是带 complex PML scale 的 mass matrix：</p>
+<div class="eq">$$W_{x,j}=\operatorname{diag}\!\left(\frac{s_z}{s_x}\right),\qquad W_{z,j}=\operatorname{diag}\!\left(\frac{s_x}{s_z}\right),\qquad M_{\mathrm{PML},j}=\operatorname{diag}\!\left(\frac{s_xs_z}{v^2}\right).$$</div>
+<p>当前 conservative face-flux implementation 使用 arithmetic node-to-face averaging，最终矩阵是</p>
+<div class="eq">$$\boxed{A_j^{\mathrm{PML}}=G_x^{\mathsf T}W_{x,j}G_x+G_z^{\mathsf T}W_{z,j}G_z-\omega_j^2M_{\mathrm{PML},j}.}$$</div>
+<p>原本相邻 grid points 之间的普通 real coupling，在 PML 内变成方向相关的 complex coupling；$x$、$z$ 分别控制，mass term 也同步改变。正是这套配套修改保持了 interface matching。coordinate stretching <strong>不是</strong>只在 $A_j$ 的 diagonal 上额外加一个 imaginary damping term。</p>
+</div>
+
+<div class="sec" id="s30"><div class="sec-n">§30 · 3.4</div><h2>Coordinate PML validation result</h2>
+<p>最终 production setting 使用 $70\times70$ physical grid，四边各 30 cells padding，因此 padded grid 为 $130\times130$、共 16,900 unknowns。polynomial power=3，strength scale=1.0，target reflection/decay=$10^{-6}$，reference velocity 取 model maximum 4187 m/s，matrix dtype 为 <code>complex128</code>。</p>
+<p>reference 不是随意选择的厚层：先比较 40-cell 与 60-cell coordinate PML；10 Hz physical difference 为 $2.3648\times10^{-4}$，20 Hz 为 $1.0535\times10^{-5}$，receiver difference 也远低于 1%，因此选择 60-cell reference 作为已收敛对照。</p>
+
+<div class="table-scroll"><table class="compare-table">
+<tr><th>Frequency</th><th>Interior-5 complex error</th><th>Receiver complex error</th><th>Outer-edge ratio</th></tr>
+<tr><td>5 Hz</td><td>0.2423%</td><td>0.3014%</td><td>$3.6898\times10^{-4}$</td></tr>
+<tr><td>10 Hz</td><td>0.0875%</td><td>0.0429%</td><td>$4.5969\times10^{-4}$</td></tr>
+<tr><td>15 Hz</td><td>0.0263%</td><td>0.0119%</td><td>$4.6026\times10^{-4}$</td></tr>
+<tr><td>20 Hz</td><td>0.0069%</td><td>0.0035%</td><td>$4.6136\times10^{-4}$</td></tr>
+</table></div>
+
+<div class="result-grid">
+<figure class="figure compact"><img src="assets/pml_testing/coordinate_pml_solution_magnitude_010Hz.png" alt="Coordinate PML solution magnitude at 10 Hz"><figcaption><strong>Figure 30.1 — Coordinate-PML solution magnitude at 10 Hz.</strong> 波在中央 physical model 中传播，并在外部 30-cell PML 内平滑衰减；对应 sparse-solve relative residual 为 $1.107\times10^{-14}$。</figcaption></figure>
+<figure class="figure compact"><img src="assets/pml_testing/coordinate_pml_padding_decay_005Hz.png" alt="Coordinate PML amplitude decay through padding at 5 Hz"><figcaption><strong>Figure 30.2 — Padding amplitude decay at 5 Hz.</strong> 即使在最难的低频 case，maximum 与 mean amplitude 都随 PML depth 跨越多个数量级下降。</figcaption></figure>
+</div>
+<figure class="figure compact"><img src="assets/pml_testing/coordinate_pml_reference_difference_005Hz.png" alt="Physical-domain difference between production and reference coordinate PML at 5 Hz"><figcaption><strong>Figure 30.3 — Production/reference difference at 5 Hz.</strong> 图中只显示原始 $70\times70$ physical region 的 absolute complex difference；该最难 frequency 的 interior-5 relative error 仍只有 0.2423%。</figcaption></figure>
+
+<p>成功标准不只是 outer boundary amplitude 小，还要求 production PML 与 converged reference 在 physical domain 内高度一致，并要求 receiver complex response 同样一致。最难的 5 Hz interior error 约 0.24%；与 optimized scalar sponge 的 direct same-RHS comparison 相比，各 frequency 改善因子约为 146、162、457 与 3670，即约 $10^2$–$10^3$。关键变化不是“更强 damping”，而是 matched coordinate stretching。</p>
+<div class="ok"><strong>Validation status: STRONG SUCCESS.</strong> Coordinate-stretched PML 满足当前 reflection targets，并成为 production frequency-domain absorbing boundary。</div>
+</div>
+
+<div class="sec" id="s31"><div class="sec-n">§31 · 3.5</div><h2>Two different validation levels</h2>
+<div class="two-col">
+<div><h3>Matched internal TD/FD consistency test</h3><p>使用与 FD coordinate-PML 完全匹配的 ADE time-domain formulation、相同二阶 conservative spatial discretization、source、receivers 与 boundary。它专门检查 Fourier sign、source scaling、matrix assembly、DFT/IFFT 与 indexing。</p><p>完整 transient reconstruction 的 receiver relative L2 error 为 0.1662%，physical relative L2 error 为 0.1448%，maximum energy-relevant snapshot error 为 0.1489%，即约 0.15%。</p></div>
+<div><h3>Independent forward.py benchmark</h3><p>使用已有传统 fourth-order <code>forward.py</code> 作为独立 reference，并保留与 frequency-domain solver 不同的 spatial order 与 absorbing boundary。它回答的是两个独立 numerical methods 是否重现同一主要物理传播，而不是内部公式是否逐项相同。</p></div>
+</div>
+<div class="note"><strong>This is an internal consistency test, not the independent external benchmark.</strong> 约 0.15% 的 matched TD/FD result 证明 converter 内部 transform 与 assembly 一致；独立 benchmark 的预期误差更大，不能把两种 validation level 混为一谈。</div>
+</div>
+
+<div class="sec" id="s32"><div class="sec-n">§32 · 3.6</div><h2>Independent forward.py vs frequency-domain benchmark</h2>
+<p>该 benchmark 使用实际原始 <code>forward.py</code> 对同一张 real $70\times70$ velocity map 做 traditional time-domain finite-difference simulation，再由当前 coordinate-PML frequency-domain linear systems 解同一个 physical problem，最后比较 receiver traces 和 crop 后的 physical wavefields。它明确没有使用 matched <code>time_domain.py</code> 作为 reference。</p>
+
+<div class="table-scroll"><table class="compare-table">
+<tr><th>Item</th><th>Shared physical setting</th></tr>
+<tr><td>Model</td><td>index 0; $70\times70$; 1565–4187 m/s</td></tr>
+<tr><td>Grid</td><td>$dx=dz=10$ m</td></tr>
+<tr><td>Source</td><td>$(i_z,i_x)=(7,35)$; 10 Hz Ricker; delay 0.11 s</td></tr>
+<tr><td>Receivers</td><td>8 receivers at $i_z=1$, $i_x=0,10,20,30,40,50,60,69$</td></tr>
+<tr><td>Recording</td><td>$dt=0.001$ s; $N=1000$; duration/DFT period=1.0 s</td></tr>
+</table></div>
+
+<figure class="figure compact"><img src="assets/pml_testing/velocity_and_geometry.png" alt="Common velocity map with source and receiver geometry"><figcaption><strong>Figure 32.1 — Common physical model and acquisition geometry.</strong> 两条路线使用完全相同的 70×70 velocity values、10 m spacing、source location 与 eight receiver locations；比较区域只包含这张原始 velocity map。</figcaption></figure>
+
+<div class="two-col">
+<div><h3>Time-domain route</h3><div class="flow"><div class="b">same velocity<br>and source</div><div class="a">→</div><div class="b">original<br><code>forward.py</code></div><div class="a">→</div><div class="b">fourth-order<br>time stepping</div><div class="a">→</div><div class="b">traces and<br>snapshots</div></div></div>
+<div><h3>Frequency-domain route</h3><div class="flow"><div class="b">same source<br>sequence</div><div class="a">→ DFT →</div><div class="b">$A_kU_k=Q_k$<br>sparse solve</div><div class="a">→ IFFT →</div><div class="b">reconstructed<br>traces and fields</div></div></div>
+</div>
+<p>frequency-domain route 对同一 source-time sequence 做 exact DFT，对每个 retained positive-frequency bin 生成并 classical-solve $A_kU_k=Q_k$，提取中央 physical $70\times70$ 与 receivers，再由 conjugate symmetry 做 real inverse transform。</p>
+<p>有意保留的差异是：<code>forward.py</code> 使用 fourth-order axis-aligned spatial stencil 与原始 120-cell scalar sponge；frequency-domain route 使用 second-order conservative face-flux discretization 与 30-cell coordinate-stretched PML。两条路线只在原始 $70\times70$ physical domain 和相同 receiver indices 比较。</p>
+<div class="note"><strong>Source scaling audit.</strong> <code>forward.py</code> 注入 $(v\Delta t)^2s_n$；将 recurrence 乘以 $V^{-2}/\Delta t^2$ 后，FD RHS 正好是 $S_k\mathbf e_p$，所以 deterministic source scale factor=1.0，未做 post-hoc amplitude fitting。由于 <code>forward.py</code> 在 loop $n$ 返回新计算的 $p_{n+1}$，positive-DFT solution 乘以严格推导的 $\exp(-i\omega\Delta t)$ 做单时间步 alignment；这是 time indexing，不是经验 fit。</div>
+</div>
+
+<div class="sec" id="s33"><div class="sec-n">§33 · 3.7</div><h2>Explain every benchmark figure</h2>
+
+<h3>A. Receiver trace overlay</h3>
+<figure class="figure"><img src="assets/pml_testing/receiver_trace_overlay.png" alt="Forward.py and frequency-domain receiver trace overlays"><figcaption><strong>Figure 33.1 — Near, middle, and far receiver traces.</strong> Solid lines 是 original <code>forward.py</code>，dashed lines 是 FD reconstruction；vertical offsets 只用于可读性。主要 arrival time、polarity、amplitude 与 waveform shape 一致。中间 receiver 最接近；远 receiver 的传播距离更长，因此累积更多 second-order/fourth-order phase difference。</figcaption></figure>
+
+<h3>B. Receiver gather comparison</h3>
+<figure class="figure"><img src="assets/pml_testing/receiver_gather_comparison.png" alt="Forward.py gather, frequency-domain reconstructed gather, and absolute difference"><figcaption><strong>Figure 33.2 — Receiver gathers with common color limits.</strong> 左到右为 <code>forward.py</code> gather、FD reconstructed gather 和 absolute difference。source 位于水平中心，所以 arrivals 关于中心近似对称；difference 主要沿强 arrival 的边缘形成窄带，表示小的 phase/time shift，而不是完全不同的 wave event。</figcaption></figure>
+
+<h3>C. Physical-domain wavefield snapshots</h3>
+<p>下面五张图都使用相同布局：左侧是 actual <code>forward.py</code> physical field，中间是 FD reconstruction，右侧是 absolute difference；前两幅 field 使用相同 color limits，source 与 receivers 使用相同 physical coordinates 标出。</p>
+<figure class="figure"><img src="assets/pml_testing/wavefield_shortly_after_source_emission_0.121s.png" alt="Wavefield comparison at 0.121 seconds"><figcaption><strong>Figure 33.3 — Shortly after source emission, $t=0.121$ s.</strong> Source 刚发出：physical L2 error=4.0603%，correlation=0.999383，wavefront difference=−0.529 m。两个 wavefront 的位置、极性与形状几乎重合。</figcaption></figure>
+<figure class="figure"><img src="assets/pml_testing/wavefield_before_first_physical_boundary_interaction_0.151s.png" alt="Wavefield comparison before boundary interaction at 0.151 seconds"><figcaption><strong>Figure 33.4 — Before first physical-boundary interaction, $t=0.151$ s.</strong> L2 error=3.3884%，correlation=0.999501，wavefront difference=−1.052 m。这是判断不同 absorbing boundaries 介入前 propagation agreement 的最清楚 snapshot。</figcaption></figure>
+<figure class="figure"><img src="assets/pml_testing/wavefield_near_first_physical_boundary_interaction_0.156s.png" alt="Wavefield comparison near boundary interaction at 0.156 seconds"><figcaption><strong>Figure 33.5 — Near first physical-boundary interaction, $t=0.156$ s.</strong> L2 error=3.4484%，correlation=0.999489，wavefront difference=−0.988 m；该时刻也是 error-versus-time 图中的 boundary-arrival marker。</figcaption></figure>
+<figure class="figure"><img src="assets/pml_testing/wavefield_after_internal_structure_interaction_0.184s.png" alt="Wavefield comparison after internal layered structure interaction at 0.184 seconds"><figcaption><strong>Figure 33.6 — After interaction with the layered structure, $t=0.184$ s.</strong> L2 error=4.2549%，correlation=0.999163，wavefront difference=−2.144 m。internal velocity structure 所产生的 propagation、reflection 与 transmission pattern 仍然一致。</figcaption></figure>
+<figure class="figure"><img src="assets/pml_testing/wavefield_late_time_0.343s.png" alt="Late wavefield comparison at 0.343 seconds"><figcaption><strong>Figure 33.7 — Longer propagation, $t=0.343$ s.</strong> L2 error=9.0390%，correlation=0.996377，wavefront difference=−4.850 m，仍小于一个 10 m grid cell。difference panel 中的薄环通常表示波前只有小的 phase/position shift；若传播机制完全错误，会出现整片错位的大 wavefront。</figcaption></figure>
+
+<h3>D. Error versus time</h3>
+<figure class="figure compact"><img src="assets/pml_testing/error_vs_time.png" alt="Relative error, maximum absolute error, and energy versus time"><figcaption><strong>Figure 33.8 — Error and physical-domain energy versus time.</strong> 三个 panels 分别是 relative L2 error、maximum absolute error 与 <code>forward.py</code> physical energy；vertical marker 约为首次到达 physical boundary 的 0.156 s。</figcaption></figure>
+<p>early pre-boundary L2 error=3.6520%，middle propagation error=7.1625%。late relative error 可升到 77.91%，但此时 physical field 已接近 0；late absolute error 只占 forward physical peak 的 0.4198%。因此不能单独用近零 signal 时刻的 relative percentage 判断传播是否失败，必须同时看 absolute error 与 energy。</p>
+
+<h3>E. Frequency amplitude and phase</h3>
+<figure class="figure compact"><img src="assets/pml_testing/frequency_amplitude_phase_comparison.png" alt="Receiver amplitude and phase comparison in frequency"><figcaption><strong>Figure 33.9 — Frequency-domain receiver comparison.</strong> 蓝线来自 <code>forward.py</code> receiver traces 的 DFT，橙线是 direct FD receiver solutions；上图比较 mean receiver amplitude，下图比较 amplitude-weighted phase difference，并对近零 coefficients 做 mask。</figcaption></figure>
+<p>低频 coefficients 高度一致，phase difference 随 frequency 增加。这正是 second-order 与 fourth-order numerical dispersion 的直接证据。第一轮 15 Hz broadband source 将较多能量放到 20 Hz 以上，aggregate receiver error 达到 31.905%；改为两种方法都更充分解析的 10 Hz common source 后，误差降到 9.075%。这是选择共同可信的 frequency band，不是经验 amplitude fitting。</p>
+</div>
+
+<div class="sec" id="s34"><div class="sec-n">§34 · 3.8</div><h2>Final independent benchmark result</h2>
+<div class="table-scroll"><table class="compare-table">
+<tr><th>Metric</th><th>Final value</th></tr>
+<tr><td>Aggregate receiver trace relative L2 error</td><td>9.0751%</td></tr>
+<tr><td>Mean / worst receiver error</td><td>9.7968% / 16.4541%</td></tr>
+<tr><td>Minimum / mean receiver Pearson correlation</td><td>0.9868 / 0.9943</td></tr>
+<tr><td>Maximum arrival-time difference</td><td>1 ms</td></tr>
+<tr><td>Maximum energy-significant snapshot L2 error</td><td>9.0390%</td></tr>
+<tr><td>Snapshot correlation range</td><td>0.996377–0.999501</td></tr>
+<tr><td>Wavefront-position difference range</td><td>0.529–4.850 m</td></tr>
+<tr><td>Deterministic source scale</td><td>1.0; no post-hoc fit</td></tr>
+</table></div>
+<p>receiver error 具有清楚的空间规律：中间 receivers 约 3.87%，向两侧随传播距离增加，最远处约 16%；误差关于 source center 近似对称。这更符合 propagation distance 增加后 numerical dispersion 累积，而不像 source scaling、receiver indexing 或 reshape bug。</p>
+<div class="ok"><strong>Practical agreement with explained numerical differences.</strong><br><br>The frequency-domain linear-system reconstruction reproduces the main arrivals, polarity, wavefronts, and layered-medium propagation structure generated by the independent traditional <code>forward.py</code> solver inside the original 70×70 physical domain. The remaining error is consistent with the retained second-order versus fourth-order spatial discretization and different absorbing boundaries.</div>
+</div>
+</section>
 </div></main></div>
 <button class="to-top" id="toTop" aria-label="回到顶部">↑</button>
 <script>
